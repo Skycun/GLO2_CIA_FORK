@@ -283,7 +283,11 @@ async function main() {
               charger: () => chargerFichesPlates(db),
               enregistrer: (fiches) => db.save(db.groupByDomaine(fiches)),
               journaliser: (entree) => journal.append(entree),
-              verifier: (fiches) => parseBp(db.serialize(db.groupByDomaine(fiches))),
+              // lancerDoublons attend une liste de messages, vide si la base est valide
+              verifier: (fiches) =>
+                parseBp(db.serialize(db.groupByDomaine(fiches))).errors.map(
+                  (e) => `Ligne ${e.line} : ${e.reason}`
+                ),
               io,
             },
             { lister: Boolean(parsed.options.lister) }
