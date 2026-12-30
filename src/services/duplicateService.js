@@ -6,6 +6,7 @@ const {
   normalizeText: normaliserTexte,
   normalizePhone: normaliserTelephone
 } = require('../core/normalizer');
+const { isValidEmail, isValidPhone } = require('../core/validator');
 
 
 /**
@@ -329,6 +330,23 @@ function trouverChamp(saisie) {
 }
 
 /**
+ * Vérifie une valeur saisie avec [M]odifier.
+ * @returns {string|null} message d'erreur, ou null si la valeur est correcte
+ */
+function erreurSaisie(champ, valeur) {
+  const obligatoire = ['nom', 'entreprise', 'telephone1'].includes(champ.cle);
+  if (!valeur) return obligatoire ? `${champ.libelle} obligatoire.` : null;
+
+  if (champ.cle === 'email' && !isValidEmail(valeur)) {
+    return `Email "${valeur}" invalide (adresse email attendue).`;
+  }
+  if (champ.cle.startsWith('telephone') && !isValidPhone(valeur)) {
+    return `${champ.libelle} "${valeur}" invalide (10 chiffres ou format international attendu).`;
+  }
+  return null;
+}
+
+/**
  * Parcourt les doublons.
  * @param {object[]} fiches  base de travail (liste plate de fiches)
  * @param {{ecrire:(s:string)=>void, demander:(q:string)=>Promise<string>}} io
@@ -368,7 +386,13 @@ async function resoudreDoublons(fiches, io, { lister = false } = {}) {
           io.ecrire(`Champ inconnu. Champs possibles : ${CHAMPS.map((c) => c.libelle).join(', ')}`);
           continue;
         }
-        corrections[champ.cle] = (await io.demander(`Nouvelle valeur de ${champ.libelle} : `)).trim();
+        // On repose la question tant que la valeur n'est pas correcte
+        let valeur = (await io.demander(`Nouvelle valeur de ${champ.libelle} : `)).trim();
+        while (erreurSaisie(champ, valeur)) {
+          io.ecrire(erreurSaisie(champ, valeur));
+          valeur = (await io.demander(`Nouvelle valeur de ${champ.libelle} : `)).trim();
+        }
+        corrections[champ.cle] = valeur;
         lignesDivergences(analyse, corrections).forEach((l) => io.ecrire(l));
         io.ecrire(`  ${champ.libelle} : ${corrections[champ.cle] || '(vide)'}`);
       } else {
