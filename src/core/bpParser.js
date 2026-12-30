@@ -16,6 +16,8 @@ const { isValidDomain, isValidEmail, isValidPhone, validateRemarques } = require
  * @returns {{
  *   valid: boolean,
  *   errors: Array<{ line: number, reason: string }>,
+ *   structureErrors: Array<{ line: number, reason: string }>, // erreurs qui bloquent tout le fichier
+ *   fiches: Array<{ fiche: Object, errors: Object[] }>, // fiches dans l'ordre, avec leurs valeurs invalides
  *   data: Object.<string, Array<Object>>,
  *   domainCount: number,
  *   ficheCount: number
@@ -29,11 +31,14 @@ function parseBp(content) {
   }
 
   const errors = [];
+  const valueErrors = []; // erreurs qui ne concernent qu'une fiche
+  const fiches = [];
   let domainCount = 0;
   let ficheCount = 0;
 
   if (content === null || content === undefined) {
-    return { valid: false, errors: [{ line: 1, reason: 'contenu vide' }], data, domainCount, ficheCount };
+    const vide = [{ line: 1, reason: 'contenu vide' }];
+    return { valid: false, errors: vide, structureErrors: vide, fiches, data, domainCount, ficheCount };
   }
 
   const lines = String(content).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
@@ -43,7 +48,16 @@ function parseBp(content) {
 
   let currentDomaine = null;
   let currentFiche = null;
+  let currentErrors = []; // valeurs invalides de la fiche en cours
   let expectedFieldIndex = 0;
+
+  // Une valeur invalide ne concerne que la fiche en cours, pas la structure du fichier
+  const addValueError = (line, reason) => {
+    const err = { line, reason };
+    errors.push(err);
+    valueErrors.push(err);
+    currentErrors.push(err);
+  };
 
   // Ordre obligatoire des 8 champs d'une fiche prospect selon la grammaire ABNF du format .bp
   const FIELD_ORDER = [
@@ -76,8 +90,10 @@ function parseBp(content) {
     if (currentDomaine && isValidDomain(currentDomaine)) {
       data[currentDomaine].push(currentFiche);
     }
+    fiches.push({ fiche: currentFiche, errors: currentErrors });
     ficheCount++;
     currentFiche = null;
+    currentErrors = [];
     expectedFieldIndex = 0;
   };
 
@@ -190,17 +206,17 @@ function parseBp(content) {
 
     // 5. Validation de présence et de format de la valeur du champ
     if (fieldDef.required && !rawValue) {
-      errors.push({ line: lineNum, reason: `champ ${fieldDef.label.slice(0, -1)} manquant` });
+      addValueError(lineNum, `champ ${fieldDef.label.slice(0, -1)} manquant`);
       continue;
     }
 
     if (fieldDef.key === 'email' && rawValue && !isValidEmail(rawValue)) {
-      errors.push({ line: lineNum, reason: `Email "${rawValue}" invalide (adresse email attendue)` });
+      addValueError(lineNum, `Email "${rawValue}" invalide (adresse email attendue)`);
     }
 
     if (fieldDef.key === 'telephone1' && rawValue) {
       if (!isValidPhone(rawValue)) {
-        errors.push({ line: lineNum, reason: `Téléphone1 "${rawValue}" invalide (10 chiffres ou format international attendu)` });
+        addValueError(lineNum, `Téléphone1 "${rawValue}" invalide (10 chiffres ou format international attendu)`);
       } else {
         currentFiche.telephone1 = normalizePhone(rawValue);
         continue;
@@ -209,7 +225,7 @@ function parseBp(content) {
 
     if (fieldDef.key === 'telephone2' && rawValue) {
       if (!isValidPhone(rawValue)) {
-        errors.push({ line: lineNum, reason: `Téléphone2 "${rawValue}" invalide (10 chiffres ou format international attendu)` });
+        addValueError(lineNum, `Téléphone2 "${rawValue}" invalide (10 chiffres ou format international attendu)`);
       } else {
         currentFiche.telephone2 = normalizePhone(rawValue);
         continue;
@@ -219,7 +235,7 @@ function parseBp(content) {
     if (fieldDef.key === 'remarque' && rawValue) {
       const remErrors = validateRemarques(rawValue);
       for (const rErr of remErrors) {
-        errors.push({ line: lineNum, reason: rErr });
+        addValueError(lineNum, rErr);
       }
     }
 
@@ -230,11 +246,16 @@ function parseBp(content) {
   if (currentDomaine !== null) {
     flushFiche(lines.length);
     errors.push({ line: lines.length, reason: 'END manquant' });
+  } else if (domainCount === 0 && errors.length === 0) {
+    // Fichier vide
+    errors.push({ line: 1, reason: 'END manquant' });
   }
 
   return {
     valid: errors.length === 0,
     errors,
+    structureErrors: errors.filter((e) => !valueErrors.includes(e)),
+    fiches,
     data,
     domainCount,
     ficheCount

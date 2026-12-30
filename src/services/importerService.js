@@ -9,6 +9,8 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const { parseBp } = require('../core/bpParser');
+const { parseVcard } = require('../core/vcardParser');
 
 // Liste de secours des 13 domaines officiels si Database.js n'est pas accessible
 const DOMAINES_PAR_DEFAUT = [
@@ -185,17 +187,6 @@ function validerDateCourte(dateStr) {
 }
 
 /**
- * Retourne la date du jour au format JJ/MM/AA pour horodater les notes vCard sans date.
- *
- * @param {Date} [now=new Date()]
- * @returns {string}
- */
-function dateDuJourCourte(now = new Date()) {
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${String(now.getFullYear()).slice(-2)}`;
-}
-
-/**
  * Découpe et valide le champ remarque ("JJ/MM/AA - texte; ...") en objets datés exploitables.
  *
  * @param {string} remarqueStr
@@ -318,18 +309,6 @@ function memeProspect(f1, f2) {
 }
 
 /**
- * Découpe le contenu brut en lignes (suppression du BOM UTF-8 et normalisation CRLF/LF).
- *
- * @param {string} contenu
- * @returns {string[]}
- */
-function decouperLignes(contenu) {
-  const lignes = String(contenu || '').replace(/^\uFEFF/, '').split(/\r\n|\n/);
-  if (lignes.length > 0 && lignes[lignes.length - 1] === '') lignes.pop();
-  return lignes;
-}
-
-/**
  * Vérifie les contraintes métier de chaque champ d'une fiche avant son intégration.
  *
  * @param {Object} fiche
@@ -368,442 +347,6 @@ function validerValeursFiche(fiche, ligneDebut = 1) {
     erreurs.push({ line: ligneDebut, reason: r });
   }
   return erreurs;
-}
-
-/**
- * Analyse un fichier .bp en séparant les erreurs structurelles bloquantes (fichier rejeté)
- * des erreurs de contenu par fiche (fiche refusée individuellement).
- *
- * @param {string} contenu
- * @returns {{ erreursStructurelles: Object[], enregistrements: Object[] }}
- */
-function analyserFichierBp(contenu) {
-  const lignes = decouperLignes(contenu);
-  const erreursStructurelles = [];
-  const enregistrements = [];
-  let domaineCourant = null;
-  let nbEnd = 0;
-
-  const ORDRE_CHAMPS = [
-    { cle: 'nom', libelle: 'Nom', optionnel: false },
-    { cle: 'prenom', libelle: 'Prénom', optionnel: false },
-    { cle: 'entreprise', libelle: 'Entreprise', optionnel: false },
-    { cle: 'fonction', libelle: 'Fonction', optionnel: false },
-    { cle: 'email', libelle: 'Email', optionnel: false },
-    { cle: 'telephone1', libelle: 'Téléphone1', optionnel: false },
-    { cle: 'telephone2', libelle: 'Téléphone2', optionnel: true },
-    { cle: 'remarque', libelle: 'Remarque', optionnel: false },
-  ];
-
-  let i = 0;
-  while (i < lignes.length) {
-    const num = i + 1;
-    const ligne = lignes[i];
-
-    if (ligne.trim() === '') {
-      i += 1;
-      continue;
-    }
-
-    if (ligne.trim() === 'END') {
-      nbEnd += 1;
-      domaineCourant = null;
-      i += 1;
-      continue;
-    }
-
-    const mDom = /^###\s*Domaine\s*:\s*(.*)$/.exec(ligne);
-    if (mDom) {
-      const nomDom = mDom[1].trim();
-      if (!estDomaineValide(nomDom)) {
-        erreursStructurelles.push({ line: num, reason: `domaine "${nomDom}" inconnu` });
-      }
-      domaineCourant = nomDom;
-      i += 1;
-      continue;
-    }
-
-    if (/^Nom\s*:/.test(ligne)) {
-      if (!domaineCourant) {
-        erreursStructurelles.push({ line: num, reason: `ligne non reconnue : "${ligne}"` });
-        i += 1;
-        continue;
-      }
-
-      const fiche = {
-        domaine: domaineCourant,
-        nom: '',
-        prenom: '',
-        entreprise: '',
-        fonction: '',
-        email: '',
-        telephone1: '',
-        telephone2: '',
-        remarque: '',
-      };
-      const startLine = num;
-      let erreurStructFiche = false;
-
-      for (const spec of ORDRE_CHAMPS) {
-        if (i >= lignes.length) {
-          if (!spec.optionnel) {
-            erreursStructurelles.push({ line: lignes.length, reason: `champ ${spec.libelle} manquant` });
-            erreurStructFiche = true;
-          }
-          break;
-        }
-        const lCur = lignes[i];
-        const reChamp = new RegExp(`^${spec.libelle}\\s*:(.*)$`);
-        const mChamp = reChamp.exec(lCur);
-        if (!mChamp) {
-          if (spec.optionnel) continue;
-          erreursStructurelles.push({ line: i + 1, reason: `champ ${spec.libelle} manquant` });
-          erreurStructFiche = true;
-          break;
-        }
-        const val = mChamp[1].trim();
-        if ((spec.cle === 'telephone1' || spec.cle === 'telephone2') && val) {
-          fiche[spec.cle] = estTelephoneValide(val) ? normaliserTelephone(val) : val;
-        } else {
-          fiche[spec.cle] = val;
-        }
-        i += 1;
-      }
-
-      if (!erreurStructFiche) {
-        const erreursFiche = validerValeursFiche(fiche, startLine);
-        enregistrements.push({ fiche, erreurs: erreursFiche, startLine });
-      }
-      continue;
-    }
-
-    erreursStructurelles.push({ line: num, reason: `ligne non reconnue : "${ligne}"` });
-    i += 1;
-  }
-
-  if (nbEnd === 0) {
-    erreursStructurelles.push({ line: Math.max(1, lignes.length), reason: 'END manquant' });
-  }
-
-  return { erreursStructurelles, enregistrements };
-}
-
-/**
- * Décode une chaîne Quoted-Printable (=XX) vers UTF-8.
- *
- * @param {string} str
- * @returns {string}
- */
-function decoderQuotedPrintableUtf8(str) {
-  const bytes = [];
-  for (let i = 0; i < str.length; i += 1) {
-    if (str[i] === '=' && /^[0-9A-Fa-f]{2}$/.test(str.slice(i + 1, i + 3))) {
-      bytes.push(parseInt(str.slice(i + 1, i + 3), 16));
-      i += 2;
-    } else {
-      for (const b of Buffer.from(str[i], 'utf8')) bytes.push(b);
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
-/**
- * Déséchappe les séquences spéciales vCard (\n, \\, \,, \;).
- *
- * @param {string} str
- * @returns {string}
- */
-function desecrireVcard(str) {
-  let out = '';
-  for (let i = 0; i < str.length; i += 1) {
-    if (str[i] === '\\' && i + 1 < str.length) {
-      const nxt = str[i + 1];
-      if (nxt === 'n' || nxt === 'N') { out += '\n'; i += 1; continue; }
-      if (nxt === '\\' || nxt === ',' || nxt === ';') { out += nxt; i += 1; continue; }
-    }
-    out += str[i];
-  }
-  return out;
-}
-
-/**
- * Décode les caractères échappés RFC 6868 dans les paramètres de propriétés vCard.
- *
- * @param {string} str
- * @returns {string}
- */
-function decoderParamVcard(str) {
-  return String(str).replace(/\^(n|N|'|\^)/g, (_, ch) => {
-    if (ch === 'n' || ch === 'N') return '\n';
-    if (ch === "'") return '"';
-    return '^';
-  });
-}
-
-/**
- * Découpe une chaîne vCard selon un délimiteur en ignorant les occurrences précédées d'un '\'.
- *
- * @param {string} str
- * @param {string} delim
- * @returns {string[]}
- */
-function splitNonEchappe(str, delim) {
-  const res = [];
-  let cur = '';
-  for (let i = 0; i < str.length; i += 1) {
-    if (str[i] === '\\' && i + 1 < str.length) {
-      cur += str[i] + str[i + 1];
-      i += 1;
-    } else if (str[i] === delim) {
-      res.push(cur);
-      cur = '';
-    } else {
-      cur += str[i];
-    }
-  }
-  res.push(cur);
-  return res;
-}
-
-/**
- * Déplie les lignes continuées RFC 6350 et Quoted-Printable d'un fichier .vcf.
- *
- * @param {string} contenu
- * @returns {Array<{ text: string, line: number }>}
- */
-function deplierVcard(contenu) {
-  const brutes = decouperLignes(contenu);
-  const depliees = [];
-  let i = 0;
-  while (i < brutes.length) {
-    let text = brutes[i];
-    const line = i + 1;
-    i += 1;
-    while (i < brutes.length && (brutes[i].startsWith(' ') || brutes[i].startsWith('\t'))) {
-      text += brutes[i].slice(1);
-      i += 1;
-    }
-    const colon = text.indexOf(':');
-    const isQp = colon >= 0 && /QUOTED-PRINTABLE/i.test(text.slice(0, colon));
-    if (isQp) {
-      while (text.endsWith('=') && i < brutes.length) {
-        text = text.slice(0, -1) + brutes[i];
-        i += 1;
-      }
-    }
-    depliees.push({ text, line });
-  }
-  return depliees;
-}
-
-/**
- * Analyse un fichier vCard (.vcf) et extrait chaque carte avec ses erreurs individuelles.
- *
- * @param {string} contenu
- * @param {Date} [now=new Date()]
- * @returns {{ erreursStructurelles: Object[], cartes: Object[] }}
- */
-function analyserFichierVcard(contenu, now = new Date()) {
-  const lignes = deplierVcard(contenu);
-  const erreursStructurelles = [];
-  const cartes = [];
-  const today = dateDuJourCourte(now);
-
-  let i = 0;
-  while (i < lignes.length) {
-    if (lignes[i].text.trim() === '') { i += 1; continue; }
-    if (!/^BEGIN:VCARD$/i.test(lignes[i].text.trim())) {
-      erreursStructurelles.push({ line: lignes[i].line, reason: `ligne non reconnue : "${lignes[i].text}"` });
-      i += 1;
-      continue;
-    }
-    const startLine = lignes[i].line;
-    i += 1;
-    if (i >= lignes.length || !/^VERSION:(2\.1|3\.0|4\.0)$/i.test(lignes[i].text.trim())) {
-      erreursStructurelles.push({
-        line: i < lignes.length ? lignes[i].line : startLine,
-        reason: i < lignes.length ? `ligne non reconnue : "${lignes[i].text}"` : 'END:VCARD manquant',
-      });
-      while (i < lignes.length && !/^END:VCARD$/i.test(lignes[i].text.trim())) i += 1;
-      if (i < lignes.length) i += 1;
-      continue;
-    }
-    i += 1;
-
-    let finTrouvee = false;
-    let fn = '';
-    let nom = '';
-    let prenom = '';
-    let entreprise = '';
-    let fonction = '';
-    let hasFN = false;
-    let hasN = false;
-    const emails = [];
-    const tels = [];
-    const notes = [];
-    const categories = [];
-    const erreursCarte = [];
-
-    while (i < lignes.length) {
-      const entry = lignes[i];
-      if (/^END:VCARD$/i.test(entry.text.trim())) {
-        finTrouvee = true;
-        i += 1;
-        break;
-      }
-      if (/^BEGIN:VCARD$/i.test(entry.text.trim())) {
-        erreursStructurelles.push({ line: entry.line, reason: 'END:VCARD manquant' });
-        break;
-      }
-
-      let inQuotes = false;
-      let colonIdx = -1;
-      for (let c = 0; c < entry.text.length; c += 1) {
-        if (entry.text[c] === '"') inQuotes = !inQuotes;
-        else if (entry.text[c] === ':' && !inQuotes) { colonIdx = c; break; }
-      }
-      if (colonIdx <= 0) {
-        erreursStructurelles.push({ line: entry.line, reason: `ligne non reconnue : "${entry.text}"` });
-        i += 1;
-        continue;
-      }
-
-      const gauche = entry.text.slice(0, colonIdx);
-      const brut = entry.text.slice(colonIdx + 1);
-      const segs = gauche.split(';');
-      let prop = segs[0].toUpperCase();
-      if (prop.includes('.')) prop = prop.split('.').pop();
-
-      const types = [];
-      let isQp = false;
-      for (let p = 1; p < segs.length; p += 1) {
-        const param = segs[p].trim();
-        const eq = param.indexOf('=');
-        if (eq === -1) {
-          if (param.toUpperCase() === 'QUOTED-PRINTABLE') isQp = true;
-          else types.push(param.toUpperCase());
-        } else {
-          const pName = param.slice(0, eq).toUpperCase();
-          const pVal = decoderParamVcard(param.slice(eq + 1).replace(/^"|"$/g, ''));
-          if (pName === 'TYPE') pVal.split(',').forEach((t) => types.push(t.trim().toUpperCase()));
-          if (pName === 'ENCODING' && pVal.toUpperCase() === 'QUOTED-PRINTABLE') isQp = true;
-        }
-      }
-
-      const decode = (v) => (isQp ? decoderQuotedPrintableUtf8(v) : v);
-
-      if (prop === 'FN') {
-        hasFN = true;
-        fn = desecrireVcard(decode(brut)).trim();
-      } else if (prop === 'N') {
-        hasN = true;
-        const parts = splitNonEchappe(brut, ';').map((p) => desecrireVcard(decode(p)).trim());
-        nom = parts[0] || '';
-        prenom = parts[1] || '';
-      } else if (prop === 'ORG') {
-        const parts = splitNonEchappe(decode(brut), ';').map((p) => desecrireVcard(p).trim()).filter(Boolean);
-        entreprise = parts[0] || '';
-      } else if (prop === 'TITLE') {
-        fonction = desecrireVcard(decode(brut)).trim();
-      } else if (prop === 'EMAIL') {
-        emails.push({ val: desecrireVcard(decode(brut)).trim(), types, line: entry.line });
-      } else if (prop === 'TEL') {
-        tels.push({ val: decode(brut).trim(), types, line: entry.line });
-      } else if (prop === 'NOTE') {
-        notes.push({ val: desecrireVcard(decode(brut)), line: entry.line });
-      } else if (prop === 'CATEGORIES') {
-        splitNonEchappe(brut, ',').forEach((c) => {
-          const v = desecrireVcard(decode(c)).trim();
-          if (v) categories.push(v);
-        });
-      }
-      i += 1;
-    }
-
-    if (!finTrouvee) {
-      erreursStructurelles.push({ line: startLine, reason: 'END:VCARD manquant' });
-      continue;
-    }
-
-    if (!hasFN) erreursCarte.push({ line: startLine, reason: 'champ FN manquant' });
-    if (!hasN) erreursCarte.push({ line: startLine, reason: 'champ N manquant' });
-
-    // Sélectionne l'email WORK en priorité, sinon le premier email disponible
-    let email = '';
-    if (emails.length > 0) {
-      const choisi = emails.find((e) => e.types.includes('WORK')) || emails[0];
-      email = choisi.val;
-      if (email && !estEmailValide(email)) {
-        erreursCarte.push({ line: choisi.line, reason: `EMAIL "${email}" invalide (adresse email attendue)` });
-      }
-    }
-
-    // Sélectionne Téléphone1 (WORK prioritaire) et Téléphone2 (CELL prioritaire parmi les restants)
-    let telephone1 = '';
-    let telephone2 = '';
-    if (tels.length > 0) {
-      const idxWork = tels.findIndex((t) => t.types.includes('WORK'));
-      const i1 = idxWork !== -1 ? idxWork : 0;
-      const t1 = tels[i1];
-      telephone1 = normaliserTelephone(t1.val);
-      if (!estTelephoneValide(telephone1)) {
-        erreursCarte.push({ line: t1.line, reason: `TEL "${t1.val}" invalide (10 chiffres ou format international attendu)` });
-      }
-      const restants = tels.filter((_, idx) => idx !== i1);
-      if (restants.length > 0) {
-        const t2 = restants.find((t) => t.types.includes('CELL')) || restants[0];
-        telephone2 = normaliserTelephone(t2.val);
-        if (!estTelephoneValide(telephone2)) {
-          erreursCarte.push({ line: t2.line, reason: `TEL "${t2.val}" invalide (10 chiffres ou format international attendu)` });
-        }
-      }
-    }
-
-    // Convertit chaque ligne NOTE en remarque datée "JJ/MM/AA - texte"
-    const remParts = [];
-    for (const n of notes) {
-      for (const l of n.val.split(/\r\n|\n/)) {
-        const t = l.trim();
-        if (!t) continue;
-        const mDate = /^(\d{2}\/\d{2}\/\d{2})\s+(:|-)\s+([\s\S]+)$/.exec(t);
-        if (mDate) {
-          const check = validerDateCourte(mDate[1]);
-          if (!check.valid) erreursCarte.push({ line: n.line, reason: check.reason });
-          else remParts.push(`${check.raw} ${mDate[2]} ${mDate[3].replace(/;/g, ',').trim()}`);
-        } else {
-          remParts.push(`${today} - ${t.replace(/;/g, ',')}`);
-        }
-      }
-    }
-
-    const domaine = categories.find((c) => estDomaineValide(c)) || '';
-    if (!nom) erreursCarte.push({ line: startLine, reason: 'champ Nom manquant' });
-    if (!entreprise) erreursCarte.push({ line: startLine, reason: 'champ Entreprise manquant' });
-    if (!telephone1 && tels.length === 0) erreursCarte.push({ line: startLine, reason: 'champ Téléphone1 manquant' });
-
-    cartes.push({
-      fn,
-      fiche: {
-        domaine,
-        nom,
-        prenom,
-        entreprise,
-        fonction,
-        email,
-        telephone1,
-        telephone2,
-        remarque: remParts.join('; '),
-      },
-      erreurs: erreursCarte,
-      startLine,
-    });
-  }
-
-  if (cartes.length === 0 && erreursStructurelles.length === 0) {
-    erreursStructurelles.push({ line: 1, reason: 'END:VCARD manquant' });
-  }
-
-  return { erreursStructurelles, cartes };
 }
 
 /**
@@ -954,8 +497,7 @@ function grouperParDomaine(fiches) {
 function chargerBaseEnListe(db) {
   if (!db) return [];
   if (typeof db.readRaw === 'function') {
-    const { enregistrements } = analyserFichierBp(db.readRaw());
-    return enregistrements.map((e) => ({ ...e.fiche }));
+    return parseBp(db.readRaw()).fiches.map((e) => ({ ...e.fiche }));
   }
   if (typeof db.load === 'function') {
     const res = db.load();
@@ -1057,17 +599,18 @@ async function importerFichiers(db, journal, fichiers, options = {}) {
       return { success: false, aborted: true, message: msg, errors: [{ line: 1, reason: msg }] };
     }
     const contenu = fs.readFileSync(fp, 'utf8');
-    const parsed = ext === '.bp' ? analyserFichierBp(contenu) : analyserFichierVcard(contenu, now);
-    if (parsed.erreursStructurelles.length > 0) {
+    const parsed = ext === '.bp' ? parseBp(contenu) : parseVcard(contenu, now);
+    // Une erreur de structure arrête l'import, et on affiche alors les mêmes erreurs que "verifier"
+    if (parsed.structureErrors.length > 0) {
       const msg = [
-        ...parsed.erreursStructurelles.map((e) => `Ligne ${e.line} : ${e.reason}`),
-        `${parsed.erreursStructurelles.length} erreur(s), fichier non valide.`,
+        ...parsed.errors.map((e) => `Ligne ${e.line} : ${e.reason}`),
+        `${parsed.errors.length} erreur(s), fichier non valide.`,
       ].join('\n');
       if (!options.silent) {
         afficher(msg);
         process.exitCode = 1;
       }
-      return { success: false, aborted: true, message: msg, errors: parsed.erreursStructurelles };
+      return { success: false, aborted: true, message: msg, errors: parsed.errors };
     }
     analyses.push({ fp, ext, parsed });
   }
@@ -1188,13 +731,13 @@ async function importerFichiers(db, journal, fichiers, options = {}) {
 
       // Traitement des enregistrements d'un fichier .bp
       if (item.ext === '.bp') {
-        for (const enr of item.parsed.enregistrements) {
+        for (const enr of item.parsed.fiches) {
           stats.lus += 1;
-          if (enr.erreurs.length > 0) {
+          if (enr.errors.length > 0) {
             stats.refuses += 1;
             stats.refusDetails.push({
               label: libelleContact(enr.fiche),
-              explication: enr.erreurs[0].reason,
+              explication: enr.errors[0].reason,
             });
             continue;
           }
@@ -1202,7 +745,7 @@ async function importerFichiers(db, journal, fichiers, options = {}) {
         }
       } else {
         // Traitement des cartes d'un fichier .vcf (attribution interactive du domaine si manquant)
-        for (const carte of item.parsed.cartes) {
+        for (const carte of item.parsed.cards) {
           stats.lus += 1;
           const fiche = { ...carte.fiche };
 
@@ -1221,7 +764,7 @@ async function importerFichiers(db, journal, fichiers, options = {}) {
             fiche.domaine = DOMAINES[numDom - 1];
           }
 
-          const erreurs = carte.erreurs.length > 0 ? carte.erreurs : validerValeursFiche(fiche, carte.startLine);
+          const erreurs = carte.errors.length > 0 ? carte.errors : validerValeursFiche(fiche);
           if (erreurs.length > 0) {
             stats.refuses += 1;
             stats.refusDetails.push({

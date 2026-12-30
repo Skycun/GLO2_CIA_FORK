@@ -8,7 +8,7 @@
 
 const { DOMAINES_OFFICIELS } = require('../models/Database');
 const { normalizePhone } = require('./normalizer');
-const { isValidEmail, isValidPhone } = require('./validator');
+const { isValidEmail, isValidPhone, validateRemarques } = require('./validator');
 
 /**
  * Décode une chaîne encodée en Quoted-Printable (ex. "=C3=A9" -> "é") en UTF-8.
@@ -37,11 +37,7 @@ function decodeQuotedPrintable(str) {
  * @returns {string}
  */
 function unescapeVcardText(str) {
-  return String(str)
-    .replace(/\\n/gi, '\n')
-    .replace(/\\,/g, ',')
-    .replace(/\\;/g, ';')
-    .replace(/\\\\/g, '\\');
+  return String(str).replace(/\\([nN,;\\])/g, (_, c) => (c.toLowerCase() === 'n' ? '\n' : c));
 }
 
 /**
@@ -65,7 +61,8 @@ function decodeParamValue(str) {
  * @returns {Array<{ lineNum: number, text: string, isQp: boolean }>}
  */
 function unfoldLines(rawContent) {
-  const rawLines = String(rawContent).replace(/\r\n/g, '\n').split('\n');
+  // On retire aussi le BOM que certains téléphones ajoutent au début du fichier
+  const rawLines = String(rawContent).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
   const unfolded = [];
 
   for (let i = 0; i < rawLines.length; i++) {
@@ -86,7 +83,7 @@ function unfoldLines(rawContent) {
       }
     }
 
-    const isQp = /ENCODING=QUOTED-PRINTABLE/i.test(line);
+    const isQp = /QUOTED-PRINTABLE/i.test(line.split(':')[0]);
     unfolded.push({ lineNum, text: line, isQp });
   }
 
@@ -130,10 +127,10 @@ function splitUnescaped(str, delimiter) {
 /**
  * Retourne la date du jour au format court "JJ/MM/AA" pour horodater les notes importées sans date.
  *
+ * @param {Date} now
  * @returns {string}
  */
-function formatTodayShort() {
-  const now = new Date();
+function formatTodayShort(now) {
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');
   const yy = String(now.getFullYear()).slice(-2);
@@ -141,23 +138,63 @@ function formatTodayShort() {
 }
 
 /**
+ * Transforme une NOTE en remarques "JJ/MM/AA - texte", une par ligne de la note.
+ * Une ligne sans date reçoit la date du jour.
+ *
+ * @param {string} note
+ * @param {string} today - Date du jour au format JJ/MM/AA
+ * @returns {string[]}
+ */
+function formatNote(note, today) {
+  const lignes = note.replace(/;/g, ',').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return lignes.map((ligne) => {
+    const m = /^(\d{2}\/\d{2}\/\d{2})\s*([:-])\s*(.+)$/.exec(ligne);
+    return m ? `${m[1]} ${m[2]} ${m[3]}` : `${today} - ${ligne}`;
+  });
+}
+
+/**
+ * Position du ":" qui sépare la propriété de sa valeur (on ignore ceux entre guillemets).
+ */
+function findColon(text) {
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '"') inQuotes = !inQuotes;
+    if (text[i] === ':' && !inQuotes) return i;
+  }
+  return -1;
+}
+
+/**
  * Analyse le contenu d'un fichier .vcf (pouvant contenir une ou plusieurs vCards)
  * et retourne les fiches extraites ainsi que les éventuelles erreurs de format.
  *
  * @param {string} content - Contenu brut du fichier .vcf
+ * @param {Date} [now=new Date()] - Date utilisée pour les notes sans date
  * @returns {{
  *   valid: boolean,
  *   errors: Array<{ line: number, reason: string }>,
- *   cards: Array<{ fiche: Object, categories: string[], errors: Array<{ line: number, reason: string }> }>
+ *   structureErrors: Array<{ line: number, reason: string }>, // erreurs qui bloquent tout le fichier
+ *   cards: Array<{ fiche: Object, fn: string, categories: string[], errors: Array<{ line: number, reason: string }> }>
  * }}
  */
-function parseVcard(content) {
+function parseVcard(content, now = new Date()) {
   const errors = [];
+  const valueErrors = []; // erreurs qui ne concernent qu'un contact
   const cards = [];
 
   if (!content || String(content).trim() === '') {
-    return { valid: false, errors: [{ line: 1, reason: 'contenu vide' }], cards };
+    const vide = [{ line: 1, reason: 'contenu vide' }];
+    return { valid: false, errors: vide, structureErrors: vide, cards };
   }
+
+  // Une valeur invalide ne concerne qu'un contact, pas la structure du fichier
+  const addValueError = (line, reason) => {
+    const err = { line, reason };
+    errors.push(err);
+    valueErrors.push(err);
+    return err;
+  };
 
   const lines = unfoldLines(content);
   let currentCard = null;
@@ -199,15 +236,16 @@ function parseVcard(content) {
         errors.push({ line: currentCard.startLine, reason: 'champ VERSION manquant' });
       }
       if (!currentCard.fn) {
-        errors.push({ line: lineNum, reason: 'champ FN manquant' });
+        currentCard.cardErrors.push(addValueError(lineNum, 'champ FN manquant'));
       }
       if (!currentCard.n) {
-        errors.push({ line: lineNum, reason: 'champ N manquant' });
+        currentCard.cardErrors.push(addValueError(lineNum, 'champ N manquant'));
       }
 
       const fiche = buildFicheFromCard(currentCard);
       cards.push({
         fiche,
+        fn: currentCard.fn,
         categories: currentCard.categories,
         errors: currentCard.cardErrors
       });
@@ -221,7 +259,7 @@ function parseVcard(content) {
     }
 
     // 3. Analyse d'une propriété "PROPRIETE;PARAM1=VAL1:valeur"
-    const colonIdx = text.indexOf(':');
+    const colonIdx = findColon(text);
     if (colonIdx === -1) {
       errors.push({ line: lineNum, reason: `ligne non reconnue : "${text}"` });
       continue;
@@ -262,7 +300,8 @@ function parseVcard(content) {
     }
 
     if (isQp) {
-      rawValue = decodeQuotedPrintable(rawValue);
+      // =3B est un ';' qui fait partie du texte : on l'échappe pour ne pas couper la valeur dessus
+      rawValue = decodeQuotedPrintable(rawValue.replace(/=3B/gi, '\\;'));
     }
 
     // 4. Traitement des propriétés vCard reconnues
@@ -284,35 +323,31 @@ function parseVcard(content) {
     } else if (propName === 'ORG') {
       // Structure ORG : Entreprise;Service;Sous-service -> on retient l'entreprise principale
       const orgParts = splitUnescaped(rawValue, ';').map((s) => unescapeVcardText(s).trim());
-      currentCard.org = orgParts[0] || '';
+      currentCard.org = orgParts.find(Boolean) || '';
     } else if (propName === 'TITLE') {
       currentCard.title = unescapeVcardText(rawValue).trim();
     } else if (propName === 'EMAIL') {
       const emailVal = unescapeVcardText(rawValue).trim();
       if (emailVal) {
-        if (!isValidEmail(emailVal)) {
-          const err = { line: lineNum, reason: `EMAIL "${emailVal}" invalide (adresse email attendue)` };
-          errors.push(err);
-          currentCard.cardErrors.push(err);
-        } else {
-          currentCard.emails.push({ value: emailVal, types });
-        }
+        const error = isValidEmail(emailVal)
+          ? null
+          : addValueError(lineNum, `EMAIL "${emailVal}" invalide (adresse email attendue)`);
+        currentCard.emails.push({ value: emailVal, types, error });
       }
     } else if (propName === 'TEL') {
       const telVal = unescapeVcardText(rawValue).trim();
       if (telVal) {
-        if (!isValidPhone(telVal)) {
-          const err = { line: lineNum, reason: `TEL "${telVal}" invalide (10 chiffres ou format international attendu)` };
-          errors.push(err);
-          currentCard.cardErrors.push(err);
-        } else {
-          currentCard.tels.push({ value: normalizePhone(telVal), types });
-        }
+        const error = isValidPhone(telVal)
+          ? null
+          : addValueError(lineNum, `TEL "${telVal}" invalide (10 chiffres ou format international attendu)`);
+        currentCard.tels.push({ value: normalizePhone(telVal), types, error });
       }
     } else if (propName === 'NOTE') {
-      const noteText = unescapeVcardText(rawValue).trim();
-      if (noteText) {
-        currentCard.notes.push(noteText);
+      for (const remarque of formatNote(unescapeVcardText(rawValue), formatTodayShort(now))) {
+        for (const reason of validateRemarques(remarque)) {
+          currentCard.cardErrors.push(addValueError(lineNum, reason));
+        }
+        currentCard.notes.push(remarque);
       }
     } else if (propName === 'CATEGORIES') {
       const cats = splitUnescaped(rawValue, ',').map((c) => unescapeVcardText(c).trim()).filter(Boolean);
@@ -327,80 +362,41 @@ function parseVcard(content) {
   return {
     valid: errors.length === 0,
     errors,
+    structureErrors: errors.filter((e) => !valueErrors.includes(e)),
     cards
   };
 }
 
 /**
  * Convertit une carte vCard analysée en objet fiche conforme au modèle interne du projet.
+ * Si l'email ou un téléphone retenu est invalide, son erreur est ajoutée à la carte.
  *
  * @param {Object} card - Carte intermédiaire issue de parseVcard
  * @returns {Object} Fiche prospect normalisée
  */
 function buildFicheFromCard(card) {
-  let nom = '';
-  let prenom = '';
+  // WORK en priorité pour l'email et Téléphone1, CELL en priorité pour Téléphone2
+  const choisir = (liste, type) => liste.find((e) => e.types.includes(type)) || liste[0];
+  const email = choisir(card.emails, 'WORK');
+  const tel1 = choisir(card.tels, 'WORK');
+  const tel2 = choisir(card.tels.filter((t) => t !== tel1), 'CELL');
 
-  // Priorité au champ structuré N, repli sur le découpage du nom complet FN
-  if (card.n && (card.n.nom || card.n.prenom)) {
-    nom = card.n.nom;
-    prenom = card.n.prenom;
-  } else if (card.fn) {
-    const tokens = card.fn.split(/\s+/);
-    if (tokens.length === 1) {
-      nom = tokens[0];
-    } else {
-      prenom = tokens[0];
-      nom = tokens.slice(1).join(' ');
-    }
-  }
-
-  // Priorité à l'email professionnel (WORK), sinon le premier email disponible
-  const workEmail = card.emails.find((e) => e.types.includes('WORK'));
-  const email = workEmail ? workEmail.value : (card.emails[0] ? card.emails[0].value : '');
-
-  // Téléphone 1 : priorité au numéro WORK ; Téléphone 2 : priorité au mobile (CELL) parmi les restants
-  let telephone1 = '';
-  let telephone2 = '';
-  if (card.tels.length > 0) {
-    const workIdx = card.tels.findIndex((t) => t.types.includes('WORK'));
-    const idx1 = workIdx !== -1 ? workIdx : 0;
-    telephone1 = card.tels[idx1].value;
-
-    const remaining = card.tels.filter((_, idx) => idx !== idx1);
-    if (remaining.length > 0) {
-      const cellIdx = remaining.findIndex((t) => t.types.includes('CELL'));
-      telephone2 = cellIdx !== -1 ? remaining[cellIdx].value : remaining[0].value;
-    }
-  }
-
-  // Détecte si une catégorie vCard correspond à l'un des 13 domaines officiels
-  const knownDomain = card.categories.find((c) => DOMAINES_OFFICIELS.includes(c)) || '';
-
-  // Formate chaque ligne de NOTE au format "JJ/MM/AA - texte" exigé par validator.js
-  const today = formatTodayShort();
-  const formattedNotes = [];
-  for (const noteBlock of card.notes) {
-    const subLines = noteBlock.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    for (const sub of subLines) {
-      if (/^\d{2}\/\d{2}\/\d{2}\s*(?::|-)\s+/.test(sub)) {
-        formattedNotes.push(sub.replace(/;/g, ','));
-      } else {
-        formattedNotes.push(`${today} - ${sub.replace(/;/g, ',')}`);
-      }
-    }
+  // Les autres emails et téléphones sont ignorés, même s'ils sont invalides
+  for (const choix of [email, tel1, tel2]) {
+    if (choix && choix.error) card.cardErrors.push(choix.error);
   }
 
   return {
-    domaine: knownDomain,
-    nom,
-    prenom,
-    entreprise: card.org || '',
-    fonction: card.title || '',
-    email,
-    telephone1,
-    telephone2,
-    remarque: formattedNotes.join('; ')
+    // Première catégorie qui correspond à l'un des 13 domaines officiels
+    domaine: card.categories.find((c) => DOMAINES_OFFICIELS.includes(c)) || '',
+    nom: card.n ? card.n.nom : '',
+    prenom: card.n ? card.n.prenom : '',
+    entreprise: card.org,
+    fonction: card.title,
+    email: email ? email.value : '',
+    telephone1: tel1 ? tel1.value : '',
+    telephone2: tel2 ? tel2.value : '',
+    remarque: card.notes.join('; ')
   };
 }
 
