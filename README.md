@@ -1,183 +1,121 @@
-# Registre CIA — Gestionnaire de Base Prospects en Ligne de Commande
-
-Application en ligne de commande (CLI) développée en **Node.js** pour la gestion, la vérification, la déduplication, l'analyse statistique et l'échange (import/export) de fichiers de prospection commerciale aux formats **Base Prospects (`.bp`)** et **vCard (`.vcf` 2.1 / 3.0 / 4.0)**.
-
----
-
-## 1. Prérequis et Installation
-
-### Prérequis système
-* **Node.js** : version `18.x` ou supérieure recommandée
-* **npm** : installé automatiquement avec Node.js
-* Système d'exploitation : Linux, macOS ou Windows (via Terminal / PowerShell / Git Bash)
-
-### Installation du projet
-1. Cloner le dépôt et se placer dans le répertoire du projet :
-   ```bash
-   git clone <url-du-depot>
-   cd GLO2_CIA
-   ```
-2. Installer les dépendances nécessaires :
-   ```bash
-   npm install
-   ```
-3. Vérifier le bon fonctionnement de la CLI :
-   ```bash
-   node bin/registre.js aide
-   ```
-   *(Optionnel — installation globale pour utiliser directement la commande `registre` sans `node bin/registre.js`)* :
-   ```bash
-   npm link
-   registre aide
-   ```
-
----
-
-## 2. Dépendances du projet
-
-| Dépendance | Version | Rôle dans l'application |
-| :--- | :--- | :--- |
-| **`vega`** | `^5.x` / `^6.x` | Moteur de rendu graphique permettant de compiler les spécifications de graphiques vers le format vectoriel **SVG**. |
-| **`vega-lite`** | `^5.x` | Grammaire graphique déclarative utilisée pour générer les diagrammes statistiques (répartition par domaine, évolution temporelle des contacts). |
-| **`jasmine`** *(devDependency)* | `^5.x` | Framework de tests unitaires et d'intégration exécutant la suite de validation du projet. |
-| **Modules natifs Node.js** (`fs`, `path`, `readline`) | Intégrés | Lecture/écriture atomique des fichiers `.bp`, `.vcf`, `.svg` et du journal d'opérations, gestion des chemins et invites interactives en console. |
-
----
-
-## 3. Architecture du projet
-
 ```text
-GLO2_CIA/
-├── bin/
-│   └── registre.js                  # Point d'entrée CLI et routage des commandes
-├── data/
-│   ├── base.bp                      # Base de travail principale (créée automatiquement à l'initialisation)
-│   └── historique.jsonl             # Journal horodaté des opérations (import, doublons, export)
-├── docs/                            # Documentation technique, grammaires ABNF et cahier des charges
-├── src/
-│   ├── core/
-│   │   ├── bpParser.js              # Analyseur lexical/syntaxique et validateur de fichiers .bp
-│   │   ├── vcardParser.js           # Analyseur vCard (.vcf 2.1, 3.0, 4.0) + décodage Quoted-Printable
-│   │   ├── normalizer.js            # Normalisation des textes (accents, casse) et téléphones (+33 -> 0...)
-│   │   └── validator.js             # Validateurs métier (13 domaines, emails, téléphones, dates JJ/MM/AA)
-│   ├── models/
-│   │   ├── Database.js              # Gestion de la base de travail data/base.bp et des 13 domaines officiels
-│   │   └── Journal.js               # Gestion de la traçabilité dans data/historique.jsonl
-│   └── services/
-│       ├── importerService.js       # Importation transactionnelle (.bp / .vcf) et résolution interactive
-│       ├── exporterService.js       # Exportation filtrée (.vcf 4.0 / .bp) sans écrasement de fichiers
-│       ├── searchService.js         # Recherche multicritères et chronologie des échanges
-│       ├── duplicateService.js      # Détection et fusion interactive des fiches en doublon
-│       └── statisticService.js      # Calculs statistiques et génération de graphiques SVG (Vega-Lite)
-├── tests/                           # Suite de tests unitaires Jasmine et jeux de données de test
-└── package.json
+ ____            _     _           _____ ____  _____        _ _ 
+|  _ \ ___  __ _(_)___| |_ _ __ __|_   _|  _ \| ____|   ___| (_)
+| |_) / _ \/ _` | / __| __| '__/ _ \| | | |_) |  _|    / __| | |
+|  _ <  __/ (_| | \__ \ |_| | |  __/| | |  __/| |___  | (__| | |
+|_| \_\___|\__, |_|___/\__|_|  \___||_| |_|   |_____|  \___|_|_|
+           |___/
 ```
 
----
+# RegistreTPE
 
-## 4. Guide d'utilisation et Commandes CLI
+[![Node.js](https://img.shields.io/badge/Node.js-5FA04E?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org) [![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)](https://developer.mozilla.org/fr/docs/Web/JavaScript) [![Jasmine](https://img.shields.io/badge/Jasmine-8A4182?style=for-the-badge&logo=jasmine&logoColor=white)](https://jasmine.github.io) [![Vega-Lite](https://img.shields.io/badge/Vega--Lite-2450B2?style=for-the-badge&logo=vega&logoColor=white)](https://vega.github.io/vega-lite/) [![Licence ISC](https://img.shields.io/badge/Licence-ISC-blue?style=for-the-badge)](LICENSE)
 
-Toutes les commandes s'exécutent via `node bin/registre.js <commande> [options]` (ou `registre <commande> [options]` après `npm link`).
+[![Issues ouvertes](https://img.shields.io/github/issues-raw/Skycun/GLO2_CIA_FORK?style=flat-square&label=issues%20ouvertes)](https://github.com/Skycun/GLO2_CIA_FORK/issues) [![Issues fermées](https://img.shields.io/github/issues-closed-raw/Skycun/GLO2_CIA_FORK?style=flat-square&label=issues%20ferm%C3%A9es)](https://github.com/Skycun/GLO2_CIA_FORK/issues?q=is%3Aissue+is%3Aclosed) [![Dernier commit](https://img.shields.io/github/last-commit/Skycun/GLO2_CIA_FORK?style=flat-square&label=dernier%20commit)](https://github.com/Skycun/GLO2_CIA_FORK/commits/main) [![Contributeurs](https://img.shields.io/github/contributors/Skycun/GLO2_CIA_FORK?style=flat-square&label=contributeurs)](https://github.com/Skycun/GLO2_CIA_FORK/graphs/contributors) [![Commits](https://img.shields.io/github/commit-activity/t/Skycun/GLO2_CIA_FORK?style=flat-square&label=commits)](https://github.com/Skycun/GLO2_CIA_FORK/commits/main) [![Taille du code](https://img.shields.io/github/languages/code-size/Skycun/GLO2_CIA_FORK?style=flat-square&label=taille%20du%20code)](https://github.com/Skycun/GLO2_CIA_FORK)
 
-### 4.1 Aide générale (`aide`)
-Affiche la syntaxe complète, les options disponibles et des exemples d'utilisation pour chaque commande :
+Outil en ligne de commande pour gérer une base de prospects. Il importe les contacts des téléphones des commerciaux (`.vcf`) et les exports BaseProspect (`.bp`), repère les doublons et affiche des statistiques. On peut ensuite exporter les prospects vers un smartphone.
+
+Projet réalisé par le groupe CIA et l'équipe JBM pour l'UE GL02 à l'UTT, semestre A26, sujet B.
+
+<img src="docs/images/terminal_recherche.png" alt="Fiche d'un prospect et historique des contacts dans le terminal" width="480">
+
+[Installation](#installation) · [Utilisation](#utilisation) · [Aperçu](#aperçu) · [Documentation](#documentation) · [Tests](#tests) · [Auteurs](#auteurs) · [Licence](#licence)
+
+## Installation
+
+Prérequis : [Node.js](https://nodejs.org) 22 ou plus récent, et Git. Testé sous Windows 11, macOS et Linux (Omarchy 4.5).
+
+```bash
+git clone https://github.com/Skycun/GLO2_CIA_FORK.git
+cd GLO2_CIA_FORK
+npm install
+```
+
+Pour vérifier que tout marche :
+
 ```bash
 node bin/registre.js aide
 ```
 
-### 4.2 Vérifier la conformité d'un fichier (`verifier`)
-Contrôle la syntaxe (blocs `### Domaine: ... END`, ordre strict des champs) et la sémantique (domaines officiels, emails, téléphones, dates `JJ/MM/AA`) d'un fichier `.bp` :
+Pour taper `registre` au lieu de `node bin/registre.js`, lancez `npm link` une fois dans le dossier du projet. Les exemples qui suivent supposent que c'est fait.
+
+## Utilisation
+
 ```bash
-node bin/registre.js verifier chemin/vers/fichier.bp
-# Sans argument, vérifie directement la base de travail data/base.bp :
-node bin/registre.js verifier
+registre importer tests/fixtures/prosp_1.bp --commercial Dupont
+registre rechercher --nom parc --detail
+registre exporter
 ```
 
-### 4.3 Importer des prospects (`importer`)
-Importe un ou plusieurs fichiers `.bp` ou `.vcf` dans la base de travail `data/base.bp` et enregistre l'opération dans `data/historique.jsonl` :
-```bash
-node bin/registre.js importer prospects_salon.bp contacts_mobile.vcf --commercial "Dupont"
-```
-* **Mode transactionnel :** si l'un des fichiers présente une erreur structurelle bloquante, aucune modification n'est appliquée à la base.
-* **Domaines manquants (`.vcf`) :** si une vCard n'a pas de catégorie correspondant aux 13 domaines officiels, un menu numéroté (`1` à `13`, ou `0` pour ignorer) s'affiche en console.
-* **Gestion des doublons à l'import :** fusion automatique si aucun champ n'entre en conflit, ou demande d'arbitrage `[V]alider / [M]odifier / [P]as un doublon / [D]écider plus tard`.
+| Commande | Rôle |
+| :--- | :--- |
+| `aide [commande]` | Afficher l'aide |
+| `verifier [fichier]` | Contrôler un `.bp` ou un `.vcf` (la base par défaut) |
+| `importer <fichiers>` | Ajouter des prospects à la base |
+| `rechercher` | Chercher par nom, entreprise ou domaine |
+| `doublons` | Trouver et fusionner les doublons |
+| `stats` | Afficher les indicateurs et créer des graphiques SVG |
+| `exporter` | Créer un fichier `.vcf` ou `.bp` |
+| `historique` | Voir les opérations passées |
 
-### 4.4 Rechercher des prospects (`rechercher`)
-Recherche par critère(s) combiné(s) (`--nom`, `--entreprise`, `--domaine`) de manière insensible à la casse et aux accents :
-```bash
-# Affichage synthétique en tableau aligné
-node bin/registre.js rechercher --domaine "Transport" --entreprise "Logi"
+La base est enregistrée dans `data/base.bp`, dans le dossier où vous lancez la commande.
 
-# Affichage détaillé avec historique chronologique complet des échanges
-node bin/registre.js rechercher --nom "Martin" --detail
-```
+## Aperçu
 
-### 4.5 Détecter et fusionner les doublons (`doublons`)
-Analyse la base de travail pour repérer les fiches en doublon au sein d'un même domaine :
-```bash
-# Lister uniquement les doublons détectés sans modifier la base
-node bin/registre.js doublons --lister
+`registre stats` affiche un tableau par domaine et crée des graphiques :
 
-# Lancer la résolution interactive (fusion, modification manuelle, conservation ou report)
-node bin/registre.js doublons --commercial "Dupont"
-```
+<img src="docs/images/terminal_stats.png" alt="Tableau des statistiques dans le terminal" width="640">
 
-### 4.6 Générer des statistiques et graphiques (`stats`)
-Calcule les indicateurs clés de la base (nombre de fiches par domaine, taux de complétude des champs, activité de prospection dans le temps) et exporte des graphiques vectoriels au format `.svg` :
-```bash
-# Statistiques globales sur toute la base
-node bin/registre.js stats
+| Prospects par domaine | Répartition |
+| :---: | :---: |
+| ![Histogramme des prospects par domaine](docs/images/stats_histogramme.png) | ![Camembert de la répartition des prospects](docs/images/stats_camembert.png) |
 
-# Statistiques ciblées sur un domaine précis
-node bin/registre.js stats --domaine "Sécurité électronique"
-```
+## Documentation
 
-### 4.7 Exporter des prospects (`exporter`)
-Exporte tout ou partie de la base vers un fichier `.vcf` (vCard 4.0 par défaut) ou `.bp` :
-```bash
-# Export vCard de tous les domaines (génère export_AAAAMMJJ.vcf)
-node bin/registre.js exporter
+Tout est dans le [wiki](https://github.com/Skycun/GLO2_CIA_FORK/wiki) :
 
-# Export filtré sur un ou plusieurs domaines vers un fichier .bp nommé
-node bin/registre.js exporter --format bp --domaine "Transport,Comptabilité et gestion" --sortie selection.bp
-```
-* Si le fichier cible existe déjà, un suffixe numérique (`_2`, `_3`...) est ajouté automatiquement afin d'éviter tout écrasement accidentel.
+- [Guide utilisateur](https://github.com/Skycun/GLO2_CIA_FORK/wiki/Guide-utilisateur) : prise en main pas à pas et détail des commandes
+- [Guide développeur](https://github.com/Skycun/GLO2_CIA_FORK/wiki/Guide-developpeur) : organisation du code, tests, pistes d'évolution
+- [Plan de test](https://github.com/Skycun/GLO2_CIA_FORK/wiki/Plan-de-test) : cas testés et résultats
 
-### 4.8 Consulter le journal d'opérations (`historique`)
-Affiche l'historique horodaté des imports, fusions de doublons et exports effectués sur la base :
-```bash
-node bin/registre.js historique
+Le [cahier des charges](docs/SujetB_JBM_cc_1.pdf) est dans `docs/`.
+
+## Structure du projet
+
+```text
+bin/registre.js    point d'entrée de la commande
+src/core/          lecture et validation des fichiers .bp et .vcf
+src/models/        base de travail et journal des opérations
+src/services/      import, export, recherche, doublons, statistiques
+tests/             tests Jasmine et fichier d'exemple
+docs/              cahier des charges et plan de test
 ```
 
----
+## Tests
 
-## 5. Tests et Jeux de Données Fournis
-
-### Exécution des tests unitaires
-La suite de tests automatisés repose sur **Jasmine** et couvre l'ensemble des parseurs, validateurs, modèles et services métier :
 ```bash
 npm test
 ```
 
-### Jeux de données fournis
-Le répertoire `tests/` (et/ou `docs/`) contient des jeux de données représentatifs permettant de valider chaque cas d'usage :
-* **Fichiers `.bp` valides :** bases multi-domaines respectant les 13 domaines officiels, avec numéros français (`06...`), internationaux (`+33...`), téléphones secondaires optionnels (`Téléphone2`) et historiques de remarques multi-dates.
-* **Fichiers `.bp` invalides (cas d'erreurs) :** domaine inconnu, balise `END` manquante, champ obligatoire absent, ordre des champs non respecté, adresse email mal formée, numéro de téléphone invalide ou date inexistante (ex. `31/02/25`).
-* **Fichiers `.vcf` (vCard 2.1, 3.0 et 4.0) :** contacts uniques et multi-cartes, lignes repliées (RFC 6350), caractères accentués encodés en `QUOTED-PRINTABLE`, numéros `WORK` / `CELL` et cartes sans catégorie nécessitant une affectation interactive de domaine.
+Les tests utilisent Jasmine. Pour l'instant, ils couvrent l'import, l'export et la recherche. Pour essayer le logiciel à la main, `tests/fixtures/prosp_1.bp` contient 4 fiches valides.
 
----
+## Choix techniques
 
-## 6. Choix Techniques et Écarts Éventuels au Cahier des Charges
+- Les numéros en `+33` sont convertis en `0...` pour qu'un même contact soit reconnu, qu'il vienne d'un téléphone ou d'un `.bp`. Les numéros étrangers gardent leur indicatif.
+- Une note vCard sans date reçoit la date du jour de l'import, car le format `.bp` impose une date.
+- Si un contact a plusieurs emails ou téléphones, ceux marqués `WORK` passent en premier.
+- Un export n'écrase jamais un fichier existant : un suffixe `_2`, `_3`... est ajouté.
+- Les graphiques sont générés en SVG avec Vega-Lite, sans installer de navigateur.
 
-Afin de garantir la robustesse de l'application et une expérience utilisateur cohérente en ligne de commande, les arbitrages suivants ont été retenus :
+## Auteurs
 
-1. **Normalisation unifiée des numéros français (`+33` $\rightarrow$ `0...`) :**
-   * Conformément aux règles de normalisation, les numéros français saisis au format international `+33 X XX XX XX XX` sont automatiquement convertis au format national à 10 chiffres (`0XXXXXXXXX`), tandis que les numéros internationaux étrangers conservent leur indicatif E.164 (`+44...`, `+32...`, etc.). Cela garantit qu'un même contact importé depuis un mobile (`.vcf` en `+33`) et depuis un fichier `.bp` (en `06...`) est systématiquement reconnu comme doublon.
-2. **Séparateur des remarques importées depuis vCard :**
-   * Dans le format `.bp`, chaque remarque doit suivre la syntaxe stricte `JJ/MM/AA - texte` ou `JJ/MM/AA : texte`. Lorsqu'une propriété `NOTE` d'un fichier `.vcf` ne comporte pas de date en préfixe, l'importateur l'horodate automatiquement à la date du jour sous la forme `JJ/MM/AA - <texte>` et remplace d'éventuels points-virgules internes par des virgules afin de préserver le délimiteur `;` entre remarques.
-3. **Priorisation des coordonnées professionnelles lors de l'import vCard :**
-   * Lorsqu'une vCard contient plusieurs adresses email ou plusieurs numéros de téléphone, l'importateur sélectionne en priorité l'adresse marquée `TYPE=WORK` pour `Email`, le numéro `TYPE=WORK` pour `Téléphone1` et le numéro `TYPE=CELL` pour `Téléphone2`.
-4. **Protection anti-écrasement à l'export (`exporter`) :**
-   * Plutôt que d'écraser silencieusement un fichier d'export existant portant le même nom (notamment lors de plusieurs exports le même jour avec le nom par défaut `export_AAAAMMJJ.vcf`), le logiciel incrémente automatiquement le nom du fichier (`export_AAAAMMJJ_2.vcf`, etc.).
-5. **Rendu graphique SVG autonome sans navigateur headless :**
-   * Pour éviter l'installation de dépendances système lourdes (comme Chromium/Puppeteer) lors de la génération des graphiques statistiques (`stats`), le rendu est effectué directement en **SVG** pur via `vega-lite` et `vega`, offrant une sortie vectorielle légère et consultable directement dans tout navigateur web.
+Le projet a été réalisé par deux équipes d'étudiants de l'UTT :
+
+- **Groupe CIA** (Aroll, Clément, Illias, Malik) : développement de la première version, dans le [dépôt d'origine](https://github.com/Aroll237/GLO2_CIA)
+- **Équipe JBM** (Marwa Amezyane, Mohamed Ben Abdallah, Jules Fuselier, Brice Ledanois) : cahier des charges, recette, puis maintenance et évolution dans ce dépôt
+
+## Licence
+
+Code distribué sous licence [ISC](LICENSE) : vous pouvez l'utiliser, le modifier et le redistribuer à condition de garder la mention des auteurs.
+
+Projet universitaire réalisé dans le cadre de l'UE GL02 à l'[Université de technologie de Troyes](https://www.utt.fr).
