@@ -7,6 +7,7 @@ const {
   memeProspect,
   importerFichiers,
 } = require('../../src/services/importerService');
+const { verifierFichier } = require('../../src/core/validator');
 
 describe('importerService (SPEC_1)', () => {
   let tmpDir;
@@ -249,6 +250,76 @@ describe('importerService (SPEC_1)', () => {
     });
     expect(resP.stats.conflitsReportes).toBe(0);
     expect(savedData['Boissons et fontaine à eau'].length).toBe(2);
+  });
+
+  // importer et verifier doivent signaler les mêmes erreurs (écart E-1 de la recette)
+  async function comparerAvecVerifier(nom, lignes) {
+    const fichier = path.join(tmpDir, nom);
+    fs.writeFileSync(fichier, lignes.join('\n'), 'utf8');
+    const res = await importerFichiers(fakeDb, fakeJournal, [fichier], { silent: true });
+
+    expect(res.success).toBe(false);
+    expect(journalEntries.length).toBe(0);
+    expect(res.errors).toEqual(verifierFichier(fichier).errors);
+    return res.errors;
+  }
+
+  it('affiche les mêmes erreurs que verifier pour un .vcf mal structuré', async () => {
+    const erreurs = await comparerAvecVerifier('invalide.vcf', [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      'N:Petit;Laura;;;',
+      'FN:Laura Petit',
+      'ORG:NetPro',
+      'EMAIL:pas-un-email',
+      'TEL:0611223344',
+    ]);
+    expect(erreurs.map((e) => e.line)).toEqual([6, 7]);
+  });
+
+  it('affiche les mêmes erreurs que verifier pour un .bp mal structuré', async () => {
+    const erreurs = await comparerAvecVerifier('invalide.bp', [
+      '### Domaine : Transport',
+      'Nom : Petit',
+      'Entreprise : NetPro',
+      'Fonction :',
+      'Email : pas-un-email',
+      'Téléphone1 : 0611223344',
+      'Remarque : 31/02/25 - Appel',
+      'END',
+    ]);
+    expect(erreurs.map((e) => e.reason)).toEqual([
+      'champ Prénom manquant',
+      'Email "pas-un-email" invalide (adresse email attendue)',
+      'date "31/02/25" inexistante',
+    ]);
+  });
+
+  it('refuse seulement le contact invalide et ignore les téléphones en trop', async () => {
+    const vcf = path.join(tmpDir, 'contacts.vcf');
+    const carte = (nom, tels) => [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `N:${nom};;;;`,
+      `FN:${nom}`,
+      'ORG:NetPro',
+      ...tels,
+      'CATEGORIES:Transport',
+      'END:VCARD',
+    ];
+    fs.writeFileSync(
+      vcf,
+      [
+        ...carte('Invalide', ['TEL;TYPE=WORK:0326']),
+        ...carte('Valide', ['TEL;TYPE=WORK:0611223344', 'TEL;TYPE=CELL:0622334455', 'TEL:3117']),
+      ].join('\n'),
+      'utf8'
+    );
+    const res = await importerFichiers(fakeDb, fakeJournal, [vcf], { silent: true });
+
+    expect(res.stats.refuses).toBe(1);
+    expect(res.stats.refusDetails[0].explication).toContain('TEL "0326" invalide');
+    expect(savedData.Transport.map((f) => f.nom)).toEqual(['Valide']);
   });
 
   it('applique la règle "Même prospect"', () => {
