@@ -97,7 +97,7 @@ docs/              cahier des charges et plan de test
 npm test
 ```
 
-Les tests utilisent Jasmine. Pour l'instant, ils couvrent l'import, l'export et la recherche. Pour essayer le logiciel à la main, `tests/fixtures/prosp_1.bp` contient 4 fiches valides.
+Les tests utilisent Jasmine. Ils couvrent la lecture et la validation des fichiers (`src/core/`), l'import, l'export, la recherche et les doublons. Les fichiers d'exemple, valides et invalides, sont dans `tests/fixtures/`. Pour essayer le logiciel à la main, `tests/fixtures/prosp_1.bp` contient 4 fiches valides.
 
 ## Choix techniques
 

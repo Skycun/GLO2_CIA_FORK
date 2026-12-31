@@ -1,0 +1,9 @@
+BEGIN:VCARD
+VERSION:4.0
+N:Durand;Élodie;;;
+FN:Élodie Durand
+ORG:OpenClose
+TITLE:Directrice
+TEL;VALUE=uri;TYPE="work,voice":tel:+32-2-555-12-12
+EMAIL;TYPE=work:elodie.durand@openclose.be
+END:VCARD
