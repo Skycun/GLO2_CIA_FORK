@@ -76,6 +76,18 @@ describe('exporterService (SPEC_2)', () => {
     expect(journalEntries.length).toBe(0);
   });
 
+  it('refuse un dossier de sortie inexistant sans rien créer ni journaliser', async () => {
+    const dossier = path.join(tmpDir, 'absent');
+    await expectAsync(
+      exporterProspects(fakeDb, fakeJournal, {
+        sortie: path.join(dossier, 'export.vcf'),
+        silent: true,
+      })
+    ).toBeRejectedWithError(/n'existe pas/);
+    expect(fs.existsSync(dossier)).toBe(false);
+    expect(journalEntries.length).toBe(0);
+  });
+
   it('exporte en vCard 4.0 (CRLF, TYPE=work/cell, NOTE échappé) et journalise l’opération', async () => {
     const out = path.join(tmpDir, 'portiques.vcf');
     const res = await exporterProspects(fakeDb, fakeJournal, {
