@@ -1,0 +1,13 @@
+BEGIN:VCARD
+VERSION:3.0
+N:Smith;Dan;;;
+FN:Dan Smith
+ORG:Sodexim;Achats
+TITLE:Responsable des achats et de la 
+ logistique
+TEL;TYPE=CELL:06 12 00 11 33
+TEL;TYPE=WORK:03 25 71 85 01
+EMAIL;TYPE=HOME:dan@perso.fr
+EMAIL;TYPE=WORK:smithd@centre.fr
+CATEGORIES:Client,Transport
+NOTE:12/04/23 - Premier contact\, OK
