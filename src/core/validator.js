@@ -132,17 +132,23 @@ module.exports = {
 const fs = require('fs');
 const path = require('path');
 
+/**
+ * Vérifie un fichier .bp ou .vcf et retourne les erreurs trouvées dans son contenu.
+ *
+ * @param {string} filePath - Chemin du fichier à vérifier
+ * @returns {{ valid: boolean, errors: Array<{ line: number, reason: string }>, domainCount: number, ficheCount: number }}
+ * @throws {Error} Si le fichier est introuvable ou n'est ni un .bp ni un .vcf (il n'est pas lu)
+ */
 function verifierFichier(filePath) {
   if (!fs.existsSync(filePath)) {
-    return {
-      valid: false,
-      errors: [{ line: 0, reason: `Fichier introuvable : ${filePath}` }],
-      domainCount: 0,
-      ficheCount: 0
-    };
+    throw new Error(`fichier introuvable "${filePath}".`);
   }
 
   const ext = path.extname(filePath).toLowerCase();
+  if (ext !== '.bp' && ext !== '.vcf') {
+    throw new Error(`extension non supportée "${ext}" (attendu .bp ou .vcf).`);
+  }
+
   const content = fs.readFileSync(filePath, 'utf8');
 
   if (ext === '.vcf') {
@@ -157,15 +163,6 @@ function verifierFichier(filePath) {
     };
   }
 
-  if (ext === '.bp') {
-    const { parseBp } = require('./bpParser');
-    return parseBp(content);
-  }
-
-  return {
-    valid: false,
-    errors: [{ line: 0, reason: `Extension non supportée "${ext}" (attendu .bp ou .vcf)` }],
-    domainCount: 0,
-    ficheCount: 0
-  };
+  const { parseBp } = require('./bpParser');
+  return parseBp(content);
 }
