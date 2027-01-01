@@ -306,8 +306,10 @@ async function exporterProspects(db, journal, options = {}) {
   const cheminFinal = resoudreCheminLibre(sortie, fs.existsSync);
 
   const dossier = path.dirname(cheminFinal);
-  if (dossier && dossier !== '.' && !fs.existsSync(dossier)) {
-    fs.mkdirSync(dossier, { recursive: true });
+  if (!fs.existsSync(dossier)) {
+    const err = new Error(`Le dossier de sortie "${dossier}" n'existe pas. Aucun fichier créé.`);
+    err.code = 'OUTPUT_DIR_NOT_FOUND';
+    throw err;
   }
 
   if (journal && typeof journal.ensureWritable === 'function') {
