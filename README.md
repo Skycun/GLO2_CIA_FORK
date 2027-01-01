@@ -49,7 +49,7 @@ registre exporter
 
 | Commande | Rôle |
 | :--- | :--- |
-| `aide [commande]` | Afficher l'aide |
+| `aide [commande]` | Afficher l'aide (`help` marche aussi) |
 | `verifier [fichier]` | Contrôler un `.bp` ou un `.vcf` (la base par défaut) |
 | `importer <fichiers>` | Ajouter des prospects à la base |
 | `rechercher` | Chercher par nom, entreprise ou domaine |
@@ -84,6 +84,7 @@ Le [cahier des charges](docs/SujetB_JBM_cc_1.pdf) est dans `docs/`.
 
 ```text
 bin/registre.js    point d'entrée de la commande
+src/cli/           lecture des arguments, aide et un fichier par commande
 src/core/          lecture et validation des fichiers .bp et .vcf
 src/models/        base de travail et journal des opérations
 src/services/      import, export, recherche, doublons, statistiques

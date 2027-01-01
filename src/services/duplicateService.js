@@ -477,17 +477,6 @@ async function lancerDoublons(deps, { lister = false } = {}) {
   return res;
 }
 
-// Entrées/sorties console prêtes à l'emploi pour bin/registre.js.
-function creerIoConsole() {
-  const readline = require('node:readline');
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  return {
-    ecrire: (s) => console.log(s),
-    demander: (q) => new Promise((resolve) => rl.question(q, resolve)),
-    fermer: () => rl.close(),
-  };
-}
-
 module.exports = {
   CHAMPS,
   detecter,
@@ -496,5 +485,4 @@ module.exports = {
   fusionnerRemarques,
   resoudreDoublons,
   lancerDoublons,
-  creerIoConsole,
 };
